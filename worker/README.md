@@ -34,11 +34,14 @@ Ready now:
 - David's appointment message on WhatsApp, sent by itself when a booking is confirmed, tested against a stand-in for Meta's API.
 
 Still missing:
-- **David's Grow account**, and Grow's approval for real payments (below).
-- **An app-specific password** for his iCloud calendar (below).
-- **WhatsApp for the appointment message**: a business number, and his message approved by Meta (below).
+- **An app-specific password** for his iCloud calendar (below). Until it's set, the booking page doesn't see his other appointments: only the opening hours and the days he closes in the panel.
+- **A privacy notice** on the site (how clients' details are used): the drafts need David's OK.
+
+When he wants them (the site works without):
 - **The domain** (the one his father has).
-- **The terms and privacy policy**: Grow requires them before approving the site.
+- **His PayBox link**, for a PayBox button (the panel's **האתר** tab).
+- **Grow**, for paying the exact amount online, approved by itself (below). Grow requires the terms and privacy policy first.
+- **WhatsApp sent by itself** (below). For now David sends the messages himself, from **הודעות לשליחה**.
 - **Emails** to him and to clients: they need the domain.
 
 ## Setting it up
