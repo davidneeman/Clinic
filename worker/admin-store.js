@@ -165,6 +165,24 @@ export function openAdminStore(db, clock = () => new Date()) {
         throw err;
       }
     },
+    /**
+     * Many clients at once (his clients from before the site): one query for the whole list, so
+     * D1's limit on queries per request never matters. A number already in the list (or twice in
+     * this one) is left as it is. → how many were added.
+     */
+    importClients: async (list) => {
+      if (!list.length) return 0;
+      const rows = list.map((c) => ({ n: c.name, p: c.phone, e: c.email || null }));
+      const added = await db
+        .prepare(`
+          INSERT INTO clients (name, phone, email)
+          SELECT json_extract(value, '$.n'), json_extract(value, '$.p'), json_extract(value, '$.e') FROM json_each(?) WHERE true
+          ON CONFLICT(phone) DO NOTHING
+          RETURNING id`)
+        .bind(JSON.stringify(rows))
+        .all();
+      return added.results.length;
+    },
     /** → the updated client; null if not found; false if another client has that phone number. */
     updateClient: async (id, c) => {
       try {

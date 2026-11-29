@@ -2,6 +2,7 @@ import { api, clearFieldErrors, el, loadConfig, locale, onLangChange, pick, show
 import { svg } from './icons.js';
 import { dictionaries } from './i18n.js';
 import { createSiteTab } from './admin-site.js';
+import { clientImport, createSetup, setupDone } from './admin-setup.js';
 import { choiceSelect, clearDraft, draftNames, draftWhen, formatRange, loadDraft, rangeDates, rangeField, rangeParts, saveDraft, shiftDays, timeSelect, todayIn } from './admin-pickers.js';
 
 const $ = (id) => document.getElementById(id);
@@ -34,6 +35,20 @@ const siteTab = createSiteTab({
   // A notice can close the calendar on some days: show them in the schedule tab too.
   onClosedDaysChanged: () => loadSchedule().catch(() => {}),
 });
+
+// The setup walkthrough (admin-setup.js): a few questions in place of the tabs, then back to them.
+const setup = createSetup({
+  getConfig: () => state.config,
+  withClients: () => state.passkeys,
+  settingText: (name, n) => SETTINGS[name].text(n),
+  dayName: (d) => dayName(d),
+  blockedRuns: (list) => blockedRuns(list),
+  onUnauthorized: () => showLogin(),
+  onScheduleSaved: () => loadSchedule().catch(() => {}),
+  onClientsAdded: () => state.passkeys && loadClients().catch(() => {}),
+  onClose: () => closeSetup(),
+});
+$('setup').append(setup.element);
 
 function fmtDate(dateStr, opts = { weekday: 'short', day: 'numeric', month: 'short' }) {
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -127,6 +142,8 @@ function showLogin() {
 async function showDashboard() {
   $('login-view').hidden = true;
   $('dashboard').hidden = false;
+  // The offer to go through the setup, until it's been done (or put off) on this device.
+  $('setup-offer').hidden = setupDone() || setupLater();
   $('tab-clients').hidden = !state.passkeys;
   $('tab-people').hidden = !state.passkeys;
   $('tab-site').hidden = !state.editor;
@@ -369,6 +386,54 @@ function selectTab(name) {
   }
 }
 for (const tab of document.querySelectorAll('[data-tab]')) tab.addEventListener('click', () => selectTab(tab.dataset.tab));
+
+// ---------------------------------------------------------------------------
+// The setup walkthrough
+// ---------------------------------------------------------------------------
+
+const SETUP_LATER = 'admin-setup-later';
+function setupLater() {
+  try {
+    return Boolean(localStorage.getItem(SETUP_LATER));
+  } catch {
+    return false;
+  }
+}
+
+async function openSetup() {
+  $('setup-offer').hidden = true;
+  document.querySelector('.tabs').hidden = true;
+  for (const panel of document.querySelectorAll('[role="tabpanel"]')) panel.hidden = true;
+  $('setup').hidden = false;
+  $('setup-open').disabled = true;
+  try {
+    await setup.open();
+  } catch (err) {
+    closeSetup();
+    if (err.status === 401) return showLogin();
+    toast(t('common.error'));
+  }
+}
+
+function closeSetup() {
+  $('setup').hidden = true;
+  $('setup-open').disabled = false;
+  document.querySelector('.tabs').hidden = false;
+  selectTab(state.tab);
+  $('setup-offer').hidden = true;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+$('setup-open').addEventListener('click', openSetup);
+$('setup-offer-start').addEventListener('click', openSetup);
+$('setup-offer-close').addEventListener('click', () => {
+  $('setup-offer').hidden = true;
+  try {
+    localStorage.setItem(SETUP_LATER, '1');
+  } catch {
+    /* private mode */
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Bookings
@@ -1033,7 +1098,27 @@ $('client-search').addEventListener('input', () => {
     loadClients();
   }, 250);
 });
-$('client-add').addEventListener('click', () => openClient(null));
+$('client-add').addEventListener('click', () => {
+  closeImport();
+  openClient(null);
+});
+
+// His clients from before the site, many at once: a pasted list or a contacts file.
+function openImport() {
+  closeClient();
+  const box = $('client-import');
+  box.replaceChildren(clientImport({ id: 'ci', heading: true, onClose: closeImport, onAdded: () => loadClients().catch(() => {}), onUnauthorized: () => showLogin() }));
+  box.hidden = false;
+  $('clients-list').hidden = true;
+  box.querySelector('textarea').focus();
+}
+function closeImport() {
+  if ($('client-import').hidden) return;
+  $('client-import').hidden = true;
+  $('client-import').replaceChildren();
+  $('clients-list').hidden = false;
+}
+$('client-import-open').addEventListener('click', openImport);
 
 async function loadClients() {
   const { clients } = await guarded(() => api(`/api/admin/clients?q=${encodeURIComponent(state.clientQuery)}`));
@@ -1086,6 +1171,7 @@ const STATUS = { cancelled: 'admin.statusCancelled', pending: 'admin.statusUnpai
 
 /** One client's card: details, private notes, sessions left on the card, and history. */
 async function openClient(id) {
+  closeImport();
   const box = $('client-detail');
   let client = { name: '', phone: '', email: '', notes: '', card_left: 0 };
   let bookings = [];
@@ -1298,6 +1384,9 @@ onLangChange(() => {
   renderBlocked();
   renderMessages();
   siteTab.render({ again: true });
+  setup.render();
+  // (the list typed so far is kept on the device, so the form comes back with it)
+  if (!$('client-import').hidden) openImport();
 });
 
 Promise.all([loadConfig().catch(() => null), api('/api/admin/session')])

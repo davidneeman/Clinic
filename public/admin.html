@@ -72,10 +72,23 @@
       <div class="admin-top">
         <h1 data-i18n="admin.title"></h1>
         <div class="toolbar">
+          <button class="btn btn-outline btn-sm" type="button" id="setup-open" data-i18n="admin.setupButton"></button>
           <a class="btn btn-outline btn-sm" href="/" data-i18n="admin.viewSite"></a>
           <button class="btn btn-ghost btn-sm" type="button" id="logout" data-i18n="admin.logout"></button>
         </div>
       </div>
+
+      <!-- Until the walkthrough has been done here: an offer to go through it (admin-setup.js) -->
+      <div class="panel device-offer" id="setup-offer" role="status" hidden>
+        <p data-i18n="admin.setupOffer"></p>
+        <div class="toolbar">
+          <button class="btn btn-primary btn-sm" type="button" id="setup-offer-start" data-i18n="admin.setupStart"></button>
+          <button class="btn btn-ghost btn-sm" type="button" id="setup-offer-close" data-i18n="admin.notNow"></button>
+        </div>
+      </div>
+
+      <!-- The walkthrough: a few short questions, one at a time, in place of the tabs -->
+      <div id="setup" hidden></div>
 
       <!-- Just joined: how to come back next time -->
       <div class="panel device-offer" id="welcome" role="status" hidden>
@@ -158,8 +171,11 @@
             <input id="client-search" type="search" autocomplete="off" data-i18n-attr="placeholder:admin.searchClients;aria-label:admin.searchClients">
           </div>
           <button class="btn btn-outline btn-sm" type="button" id="client-add" data-i18n="admin.addClient"></button>
+          <button class="btn btn-outline btn-sm" type="button" id="client-import-open" data-i18n="admin.importOpen"></button>
         </div>
         <div id="client-detail" hidden></div>
+        <!-- His clients from before the site, many at once (admin-setup.js → clientImport) -->
+        <div id="client-import" hidden></div>
         <div class="list" id="clients-list"></div>
       </div>
 

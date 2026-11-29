@@ -34,6 +34,7 @@ Ready now:
 - David's appointment message on WhatsApp, sent by itself when a booking is confirmed, tested against a stand-in for Meta's API.
 
 Still missing:
+- **David goes through the setup guide** (**מדריך הגדרה**, at the top of the admin panel; it offers itself the first time): the days and hours he works, how long before a session it can still be booked (0 until he answers), days off coming up, and his clients from before the site. With them in the client list, a "first treatment" from one of them is marked before he approves it.
 - **An app-specific password** for his iCloud calendar (below). Until it's set, the booking page doesn't see his other appointments: only the opening hours and the days he closes in the panel.
 - **A privacy notice** on the site (how clients' details are used): the drafts need David's OK.
 
@@ -73,7 +74,7 @@ You'll need David's Cloudflare account. Cloudflare's dashboard is renamed now an
    - A signed-in session lasts 12 hours, in a cookie scripts can't read. Signing in is limited to a few tries a minute per visitor.
    - A passkey works only on the address it was made on. After the site moves to its domain (step 6), make a new first link for the new address with the command above.
 
-   **The client list** (**לקוחות**) fills itself: each confirmed booking adds its client, found by phone number, or joins an existing one. David can add clients by hand, keep private notes, count the sessions left on a 4-session card, and see each client's bookings. **מחיקת הלקוח** removes a client and erases their name and details from past bookings too.
+   **The client list** (**לקוחות**) fills itself: each confirmed booking adds its client, found by phone number, or joins an existing one. David can add clients by hand, or many at once (**הוספת כמה לקוחות יחד**: a pasted list, a contacts file from his phone (.vcf) or a table (.csv); numbers already in the list are left as they are), keep private notes, count the sessions left on a 4-session card, and see each client's bookings. **מחיקת הלקוח** removes a client and erases their name and details from past bookings too.
 
    **Optional: Cloudflare Access** as a second way in, with a one-time code sent by email. In **Zero Trust**, add the One-time PIN login method and a self-hosted application for the paths `admin` and `api/admin`, allowing David's email. Then set `ACCESS_TEAM_DOMAIN` (`https://<team name>.cloudflareaccess.com`), `ACCESS_AUD` (the application's AUD tag) and `ADMIN_EMAILS` with `npx wrangler secret put`. The Worker checks Access's token on every admin request: its signature, that it's for this application, that it hasn't expired, and that the email is in `ADMIN_EMAILS`.
 7. **The domain** (question 18).

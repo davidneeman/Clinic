@@ -76,6 +76,8 @@ const RECONCILE_HOURS = 6; // how far back the scheduled check looks for unanswe
 const MODES = new Set(['whatsapp', 'pay', 'online', 'transfer']);
 // What a client can pay for when paying by Bit or PayBox ("transfer").
 const PLANS = new Set(['single', 'pack', 'card', 'deposit']);
+// Clients added at once from a list (his clients from before the site); a longer list goes in parts.
+const IMPORT_MAX = 2000;
 /** "+972 58-434-4047" → "058-434-4047", the way people type it into Bit or PayBox. */
 const localPhone = (phone) => String(phone || '').replace(/^\+972[\s-]*/, '0');
 // The pages that come with David's content in them (the others are served as they are).
@@ -358,7 +360,7 @@ export function createWorker({ config = siteConfig, clock = () => new Date(), fe
       const origin = request.headers.get('Origin');
       if (origin && origin !== url.origin) throw new HttpError(403, 'bad_origin');
       // (the site's texts are saved in one go, so they may be longer)
-      body = await readJson(request, path === '/api/admin/content' ? 100_000 : undefined);
+      body = await readJson(request, path === '/api/admin/content' ? 100_000 : path === '/api/admin/clients/import' ? 400_000 : undefined);
       if (body === null || typeof body !== 'object' || Array.isArray(body)) body = {};
     }
 
@@ -779,6 +781,24 @@ export function createWorker({ config = siteConfig, clock = () => new Date(), fe
         const client = await admins.addClient(clientFields(body));
         if (!client) throw new HttpError(409, 'phone_taken');
         return json({ client }, 201);
+      }
+
+      // His clients from before the site, many at once ({ clients: [{ name, phone, email? }] }):
+      // the ones whose number is already in the list stay as they are. The panel reads the list
+      // (pasted, or a contacts file) and sends only what it understood; anything wrong is counted.
+      if (route === 'POST /api/admin/clients/import') {
+        if (!Array.isArray(body.clients) || !body.clients.length || body.clients.length > IMPORT_MAX) throw invalid(['clients']);
+        const ok = [];
+        let invalidCount = 0;
+        for (const c of body.clients) {
+          const name = str(c?.name, 80);
+          const phone = phoneKey(str(c?.phone, 30));
+          const email = str(c?.email, 120);
+          if (name.length < 2 || phone.length < 7 || phone.length > 15) invalidCount++;
+          else ok.push({ name, phone, email: email && EMAIL_RE.test(email) ? email : '' });
+        }
+        const added = await admins.importClients(ok);
+        return json({ added, already: ok.length - added, invalid: invalidCount });
       }
 
       const clientPath = /^\/api\/admin\/clients\/(\d{1,12})$/.exec(path);
