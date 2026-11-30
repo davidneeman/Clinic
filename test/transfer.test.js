@@ -8,8 +8,10 @@ import fs from 'node:fs';
 import { createWorker } from '../worker/index.js';
 import { hashCode } from '../worker/passkeys.js';
 import { fakeD1 } from './support/fake-d1.js';
+import { withoutDeposit } from './support/without-deposit.js';
 
-const config = JSON.parse(fs.readFileSync(new URL('../config/site.json', import.meta.url), 'utf8'));
+// (without the first-treatment deposit: see support/without-deposit.js)
+const config = withoutDeposit(JSON.parse(fs.readFileSync(new URL('../config/site.json', import.meta.url), 'utf8')));
 const silent = { info() {}, error() {}, warn() {} };
 
 function setup() {

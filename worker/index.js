@@ -421,6 +421,15 @@ export function createWorker({ config = siteConfig, clock = () => new Date(), fe
       return json({ days: await store.availability({ from, to, duration: service.duration, now: n, schedule, busy }) });
     }
 
+    // The booking page, as the client types their number (paying by Bit or PayBox, while there's a
+    // deposit): a first treatment or not. Limited like the forms, so numbers can't be tried in bulk.
+    if (route === 'POST /api/bookings/first-treatment') {
+      if (await overLimit(env.FORMS_LIMIT, `${ip} first-treatment`)) throw tooMany();
+      const phone = str(body.phone, 30);
+      if (!PHONE_RE.test(phone)) throw invalid(['phone']);
+      return json({ known: Boolean(await openAdminStore(env.DB, clock).clientByPhone(phone)) });
+    }
+
     if (route === 'POST /api/bookings') {
       if (mode === 'whatsapp') throw notFound();
       const grow = mode === 'pay' ? growSettings(env) : null;
@@ -451,8 +460,16 @@ export function createWorker({ config = siteConfig, clock = () => new Date(), fe
       const plan = transfer ? (PLANS.has(b.plan) ? b.plan : null) : null;
       // A first treatment: a deposit now (the rest at the session), while he offers one.
       const deposit = site.prices.deposit?.price;
-      if (transfer && (!plan || (plan === 'deposit' && !(deposit > 0 && service && deposit < service.price)))) bad.push('plan');
+      const depositOn = transfer && deposit > 0 && service && deposit < service.price;
+      if (transfer && (!plan || (plan === 'deposit' && !depositOn))) bad.push('plan');
       if (bad.length) throw invalid(bad);
+      // While he offers it, the deposit is for new clients only, and new clients pay it: a number
+      // not in his client list books a first treatment, a number in it books any other way.
+      if (depositOn) {
+        const known = Boolean(await openAdminStore(env.DB, clock).clientByPhone(input.phone));
+        if (!known && plan !== 'deposit') throw new HttpError(400, 'first_treatment', { fields: ['plan'] });
+        if (known && plan === 'deposit') throw new HttpError(400, 'returning_client', { fields: ['plan'] });
+      }
       // Bit or PayBox: one session, the card of sessions (this one included), the deposit for a
       // first treatment, or nothing now for a session from a card the client already has.
       const price = transfer

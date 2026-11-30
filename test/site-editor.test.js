@@ -10,9 +10,11 @@ import { cleanJpeg } from '../worker/content.js';
 import { hashCode } from '../worker/passkeys.js';
 import { DEFAULT_GALLERY } from '../public/js/site-content.js';
 import { fakeD1 } from './support/fake-d1.js';
+import { withoutDeposit } from './support/without-deposit.js';
 import { fakeKV } from './support/fake-kv.js';
 
-const config = JSON.parse(fs.readFileSync(new URL('../config/site.json', import.meta.url), 'utf8'));
+// (without the first-treatment deposit: see support/without-deposit.js)
+const config = withoutDeposit(JSON.parse(fs.readFileSync(new URL('../config/site.json', import.meta.url), 'utf8')));
 const silent = { info() {}, error() {}, warn() {} };
 const SITE = 'https://clinic.example';
 const ascii = (s) => [...s].map((c) => c.charCodeAt(0));

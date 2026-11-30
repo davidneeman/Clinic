@@ -140,6 +140,7 @@ function selectService(service) {
   }
   renderServices();
   renderSummary();
+  renderPlans(); // (whether there's a deposit depends on the treatment's price)
 }
 
 // ---------------------------------------------------------------------------
@@ -355,7 +356,81 @@ function renderPlans() {
   $('plan-deposit-sub').textContent = t('book.planDepositSub', { rest: formatPrice(sessionPrice() - planAmount('deposit')) });
   if (!depositOffered() && selectedPlan() === 'deposit') document.querySelector('#plan-options input[value="single"]').checked = true;
   for (const node of document.querySelectorAll('[data-plan-price]')) node.textContent = formatPrice(planAmount(node.dataset.planPrice));
+  applyFirstTreatment();
 }
+
+// ---------------------------------------------------------------------------
+// A first treatment: while David offers a deposit, a number that isn't in his client list books
+// a first treatment (the deposit now, the rest at the session), and a number in it books any
+// other way. The page checks the number as it's typed; the server checks it again on saving.
+// ---------------------------------------------------------------------------
+
+const first = { phone: '', known: null }; // known: true / false, or null while it isn't known
+const phoneKey = (phone) => {
+  let d = String(phone || '').replace(/\D+/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('972')) d = `0${d.slice(3)}`;
+  return d;
+};
+
+/** Only the choices this number can have: the deposit alone for a new number, the others for a known one. */
+function applyFirstTreatment() {
+  if (!viaTransfer()) return;
+  const on = depositOffered() && first.known !== null && first.phone === phoneKey($('b-phone').value);
+  const isNew = on && first.known === false;
+  const known = on && first.known === true;
+  for (const input of document.querySelectorAll('#plan-options input[name="plan"]')) {
+    const label = input.closest('.plan-option');
+    const deposit = input.value === 'deposit';
+    // (the deposit's own label is hidden by renderPlans when there's no deposit)
+    if (deposit) label.hidden = !depositOffered() || known;
+    else label.hidden = isNew;
+    input.disabled = deposit ? !depositOffered() || known : isNew;
+  }
+  const radio = (v) => document.querySelector(`#plan-options input[value="${v}"]`);
+  if (isNew) radio('deposit').checked = true;
+  else if (known && selectedPlan() === 'deposit') radio('single').checked = true;
+  const note = $('plan-first-note');
+  note.hidden = !isNew && !known;
+  note.textContent = isNew
+    ? t('book.firstTreatmentNote', { amount: formatPrice(planAmount('deposit')), rest: formatPrice(sessionPrice() - planAmount('deposit')) })
+    : known
+      ? t('book.returningNote')
+      : '';
+  renderSummary();
+}
+
+let firstTimer = null;
+let firstAsked = '';
+async function checkFirstTreatment() {
+  const phone = phoneKey($('b-phone').value);
+  if (!viaTransfer() || !depositOffered() || !PHONE_RE.test($('b-phone').value.trim()) || phone.length < 9) {
+    if (first.phone !== phone) applyFirstTreatment();
+    return;
+  }
+  if (phone === first.phone && first.known !== null) return applyFirstTreatment();
+  if (phone === firstAsked) return;
+  firstAsked = phone;
+  try {
+    const { known } = await api('/api/bookings/first-treatment', { method: 'POST', body: { phone: $('b-phone').value.trim() } });
+    if (phoneKey($('b-phone').value) !== phone) return; // (changed meanwhile)
+    first.phone = phone;
+    first.known = Boolean(known);
+  } catch {
+    // Not known now (too many tries, offline): all the choices stay, and saving checks it.
+  } finally {
+    if (firstAsked === phone) firstAsked = '';
+  }
+  applyFirstTreatment();
+}
+$('b-phone').addEventListener('input', () => {
+  clearTimeout(firstTimer);
+  firstTimer = setTimeout(checkFirstTreatment, 600);
+});
+$('b-phone').addEventListener('change', () => {
+  clearTimeout(firstTimer);
+  checkFirstTreatment();
+});
 const isFullName = (name) => name.trim().split(/\s+/).filter((w) => w.replace(/[^\p{L}\p{N}]/gu, '').length >= 2).length >= 2;
 function isMobile(phone) {
   let digits = phone.replace(/\D+/g, '');
@@ -442,6 +517,13 @@ async function submit(e) {
       state.time = null;
       goTo(2);
       setAlert('time-alert', 'error', t('book.slotTaken'));
+    } else if (err.data?.error === 'first_treatment' || err.data?.error === 'returning_client') {
+      // The server knows the number (or doesn't): only the right choices now, and why.
+      first.phone = phoneKey(data.phone);
+      first.known = err.data.error === 'returning_client';
+      applyFirstTreatment();
+      setAlert('details-alert', 'info', t(first.known ? 'book.returningChanged' : 'book.firstTreatmentChanged'));
+      $('plan-options').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     } else if (err.status === 400) {
       showFieldErrors(form, (err.data.fields || []).filter((f) => f !== 'plan'), messages);
     } else {

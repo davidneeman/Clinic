@@ -1,6 +1,7 @@
 // A deposit for a first treatment (BOOKING_MODE "transfer"): the client transfers only the deposit
 // (100 ₪ as the site comes) and pays the rest at the session; David approves it like the others.
-// He sees when the number is already in his client list; the booking page never tells anyone.
+// While he offers one, a number not in his client list books a first treatment, and a number in
+// it books any other way (one session, the card, or a session from a card).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -74,22 +75,62 @@ test('a first treatment: only the deposit now, held until David approves, and no
   assert.equal(cancelled.body.cardLeft, null);
 });
 
-test('a number already in his list: David sees it before approving; the booking page answers the same either way', async () => {
-  const { book, byRef, approve } = setup();
-  const first = await book({ plan: 'single', time: '12:30' });
+test('a new number books a first treatment: any other way is refused, saying why', async () => {
+  const { book } = setup();
+  for (const plan of ['single', 'pack', 'card']) {
+    const r = await book({ plan });
+    assert.equal(r.status, 400, plan);
+    assert.equal(r.body.error, 'first_treatment', `${plan}: the page then offers only the first treatment`);
+    assert.deepEqual(r.body.fields, ['plan']);
+  }
+  const ok = await book({ plan: 'deposit' });
+  assert.equal(ok.status, 201);
+  assert.equal(ok.body.booking.price, 100);
+});
+
+test('a number in his list books any other way: a first treatment is refused, saying why', async () => {
+  const { book, approve, byRef } = setup();
+  const first = await book({ time: '12:30' });
   await approve(first.body.booking.ref); // now in his list
-  const again = await book({ time: '14:00', name: 'נועה' });
-  const stranger = await book({ time: '15:30', name: 'אבי לוי', phone: '052-765-4321' });
-  assert.equal(again.status, 201);
-  // What the visitor gets back: the same shape, nothing about who is known.
-  assert.deepEqual(Object.keys(again.body).sort(), Object.keys(stranger.body).sort());
-  assert.deepEqual(Object.keys(again.body.booking).sort(), Object.keys(stranger.body.booking).sort());
-  assert.ok(!JSON.stringify(again.body).includes('known'));
-  assert.equal((await byRef(again.body.booking.ref)).known_client, true);
-  assert.equal((await byRef(stranger.body.booking.ref)).known_client, false);
-  // Once approved, the flag goes (he decided).
-  await approve(again.body.booking.ref);
-  assert.equal((await byRef(again.body.booking.ref)).known_client, undefined);
+  // The same number however it's typed.
+  for (const phone of ['050-123-4567', '+972 50 123 4567', '0501234567']) {
+    const r = await book({ time: '14:00', phone });
+    assert.equal(r.status, 400, phone);
+    assert.equal(r.body.error, 'returning_client');
+    assert.deepEqual(r.body.fields, ['plan']);
+  }
+  const single = await book({ time: '14:00', plan: 'single' });
+  assert.equal(single.status, 201);
+  assert.equal(single.body.booking.price, 350);
+  const card = await book({ time: '15:30', plan: 'card' });
+  assert.equal(card.status, 201);
+  assert.equal(card.body.booking.price, 0);
+  assert.equal((await byRef(single.body.booking.ref)).known_client, undefined, '(a mark only for a first treatment)');
+  // A number still waiting for its first approval is still new.
+  const other = await book({ time: '17:00', phone: '052-765-4321', plan: 'single' });
+  assert.equal(other.body.error, 'first_treatment');
+});
+
+test('the booking page asks as the number is typed: known or not, numbers only, limited like the forms', async () => {
+  const { env, call, book, approve } = setup();
+  const ask = (phone) => call('/api/bookings/first-treatment', { method: 'POST', body: { phone } });
+  assert.deepEqual((await ask('050-123-4567')).body, { known: false });
+  await approve((await book()).body.booking.ref);
+  assert.deepEqual((await ask('+972-50-1234567')).body, { known: true });
+  assert.equal((await ask('hello')).status, 400);
+  assert.equal((await call('/api/bookings/first-treatment', { method: 'POST', body: {} })).status, 400);
+  // As many tries as the booking form, then "later".
+  let tries = 0;
+  env.FORMS_LIMIT = { limit: async ({ key }) => ({ success: !key.endsWith('first-treatment') || ++tries <= 5 }) };
+  for (let i = 0; i < 5; i++) assert.equal((await ask(`050-000-000${i}`)).status, 200);
+  assert.equal((await ask('050-000-0009')).status, 429);
+});
+
+test('without a deposit (0 in the prices), any number books any way, as before', async () => {
+  const { book, savePrices } = setup();
+  assert.equal((await savePrices({ session: 350, packSessions: 4, pack: 1200, deposit: 0 })).status, 200);
+  assert.equal((await book({ plan: 'single' })).status, 201);
+  assert.equal((await book({ plan: 'pack', time: '14:00' })).status, 201);
 });
 
 test('his deposit: set with the prices; 0 turns the choice off; never more than a session', async () => {

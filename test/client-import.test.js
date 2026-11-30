@@ -1,6 +1,6 @@
 // David's clients from before the site, many at once (POST /api/admin/clients/import), and the
 // panel's reading of a pasted list or a contacts file (public/js/client-list.js). With them in the
-// list, a "first treatment" from one of them is marked before he approves it.
+// list, they book as returning clients: not a first treatment.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -71,24 +71,20 @@ test('many clients at once: the new ones are added, a number already in the list
   assert.deepEqual((await importing([{ name: 'דנה כהן', phone: '050-123-4567' }])).body, { added: 0, already: 1, invalid: 0 });
 });
 
-test('a "first treatment" from an imported client is marked for David before he approves it', async () => {
+test('an imported client books like a returning one: not a first treatment', async () => {
   const { call, importing } = setup();
   await importing([{ name: 'נועה כהן', phone: '050-123-4567' }]);
-  const book = (phone, time) =>
+  const book = (phone, time, plan) =>
     call('/api/bookings', {
       method: 'POST',
       admin: false,
-      body: { serviceId: 'stress', date: '2026-10-04', time, name: 'נועה', phone, consent: true, lang: 'he', plan: 'deposit' },
+      body: { serviceId: 'stress', date: '2026-10-04', time, name: 'נועה', phone, consent: true, lang: 'he', plan },
     });
-  const known = await book('+972-50-1234567', '12:30');
-  const fresh = await book('052-0000000', '15:00');
-  assert.equal(known.status, 201);
-  assert.equal(fresh.status, 201);
-  // The booking page answers the same either way.
-  assert.deepEqual(Object.keys(known.body).sort(), Object.keys(fresh.body).sort());
-  const list = (await call('/api/admin/bookings?scope=upcoming')).body.bookings;
-  assert.equal(list.find((b) => b.ref === known.body.booking.ref).known_client, true);
-  assert.equal(list.find((b) => b.ref === fresh.body.booking.ref).known_client, false);
+  assert.equal((await book('+972-50-1234567', '12:30', 'deposit')).body.error, 'returning_client');
+  assert.equal((await book('+972-50-1234567', '12:30', 'single')).status, 201);
+  // Someone who isn't in it: the first treatment only.
+  assert.equal((await book('052-0000000', '15:00', 'single')).body.error, 'first_treatment');
+  assert.equal((await book('052-0000000', '15:00', 'deposit')).status, 201);
 });
 
 test('adding clients at once: only signed in, a list of 1 to 2000, as JSON from the site', async () => {

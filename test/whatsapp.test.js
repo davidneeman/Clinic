@@ -8,8 +8,10 @@ import { createWorker } from '../worker/index.js';
 import { hashCode } from '../worker/passkeys.js';
 import { inviteValues, waNumber, whatsappSettings } from '../worker/whatsapp.js';
 import { fakeD1 } from './support/fake-d1.js';
+import { withoutDeposit } from './support/without-deposit.js';
 
-const config = JSON.parse(fs.readFileSync(new URL('../config/site.json', import.meta.url), 'utf8'));
+// (without the first-treatment deposit: see support/without-deposit.js)
+const config = withoutDeposit(JSON.parse(fs.readFileSync(new URL('../config/site.json', import.meta.url), 'utf8')));
 const SITE = 'https://clinic.example';
 const GRAPH = 'https://graph.facebook.com/v26.0';
 const GROW = 'https://grow.test/api/light/server/1.0';
