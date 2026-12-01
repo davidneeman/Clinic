@@ -242,6 +242,7 @@ export function createSetup(deps) {
   let schedule = null; // as saved on the server
   let blocked = [];
   let days = null; // the working days being answered: [[from, to], …] per day
+  let notice = null; // the notice chosen and not saved yet (kept through a language switch)
   const done = {}; // what was answered, for the last step
   let blockDays = null;
 
@@ -319,6 +320,7 @@ export function createSetup(deps) {
     const all = steps();
     // Leaving the days without saving them: back to the days as they're saved.
     if (all[step] === 'days') resetDays();
+    if (all[step] === 'notice') notice = null;
     step = Math.max(0, Math.min(all.length - 1, step + by));
     render();
     box.querySelector('#setup-title')?.focus({ preventScroll: true });
@@ -373,6 +375,8 @@ export function createSetup(deps) {
       content: [el('div', { class: 'hours' }, rows)],
       nextLabel: 'admin.setupSaveNext',
       next: async (alertBox) => {
+        // No day ticked closes the whole calendar: only if that's what he means.
+        if (!days.some((ranges) => ranges.length) && !confirm(t('admin.setupNoDays'))) return false;
         if (days.some((ranges) => ranges.some(([a, b]) => a >= b))) {
           alertBox.replaceChildren(el('p', { class: 'alert alert-error' }, t('admin.rangeOrder')));
           return false;
@@ -384,7 +388,7 @@ export function createSetup(deps) {
   }
 
   function noticeStep() {
-    let value = Number(schedule.minNoticeHours) || 0;
+    let value = notice ?? (Number(schedule.minNoticeHours) || 0);
     const choices = NOTICE_CHOICES.includes(value) ? NOTICE_CHOICES : [...NOTICE_CHOICES, value].sort((a, b) => a - b);
     const group = el('div', { class: 'toolbar', role: 'group', 'aria-labelledby': 'setup-title' });
     const draw = () =>
@@ -398,6 +402,7 @@ export function createSetup(deps) {
               'aria-pressed': String(n === value),
               onclick: () => {
                 value = n;
+                notice = n;
                 draw();
                 group.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
               },
@@ -415,6 +420,7 @@ export function createSetup(deps) {
       next: async () => {
         await saveSchedule({ minNoticeHours: value });
         done.notice = value;
+        notice = null;
       },
     });
   }
@@ -531,6 +537,7 @@ export function createSetup(deps) {
     async open() {
       step = 0;
       blockDays = null;
+      notice = null;
       for (const k of Object.keys(done)) delete done[k];
       box.replaceChildren(el('p', { class: 'field-hint' }, t('common.loading')));
       await load();

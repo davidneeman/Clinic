@@ -182,3 +182,23 @@ test('phone numbers as the client list keeps them', () => {
   assert.equal(phoneDigits('(03) 123-4567'), '031234567');
   assert.equal(phoneDigits('+1 212 555 0100'), '12125550100');
 });
+
+test('a list copied from WhatsApp or Excel: the invisible direction marks, and numbers that lost their 0', () => {
+  const r = parseClients(['‎+972 50-123-4567‎ ‫דנה כהן‬', 'יוסי לוי,527654321', 'משה 35551234', '﻿John 2125550100'].join('\n'));
+  assert.deepEqual(r.clients, [
+    { name: 'דנה כהן', phone: '0501234567', email: '' },
+    { name: 'יוסי לוי', phone: '0527654321', email: '' },
+    { name: 'משה', phone: '035551234', email: '' },
+    { name: 'John', phone: '2125550100', email: '' },
+  ]);
+  // Odd things sent to the server are counted, not stored.
+  assert.equal(phoneDigits('00972 50 123 4567'), '0501234567');
+});
+
+test('adding clients at once: odd entries are counted as wrong, never stored', async () => {
+  const { importing, clients } = setup();
+  const r = await importing([null, 'דנה 0501234567', { name: 5, phone: 501234567 }, { name: 'דנה', phone: { x: 1 } }, { name: '‎‏', phone: '0501234567' }, { name: 'שרה', phone: '0507654321' }]);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { added: 1, already: 0, invalid: 5 });
+  assert.deepEqual((await clients()).map((c) => c.name), ['שרה']);
+});

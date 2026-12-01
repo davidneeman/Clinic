@@ -154,8 +154,40 @@ test('his deposit: set with the prices; 0 turns the choice off; never more than 
   // Prices saved without one (before there was a deposit): the site's own 100.
   assert.equal((await savePrices(prices)).status, 200);
   assert.deepEqual((await call('/api/config')).body.prices.deposit, { price: 100 });
-  assert.equal((await book({ time: '17:00' })).body.booking.price, 100);
+  assert.equal((await book({ time: '17:00', phone: '052-765-4321' })).body.booking.price, 100, '(another new number: the first one has a booking waiting)');
   // And back to the original prices.
   assert.equal((await savePrices(null)).status, 200);
   assert.deepEqual((await call('/api/config')).body.prices.deposit, { price: 100 });
+});
+
+test('edge cases: a booking already waiting is the first treatment; cancelled, the number is new again', async () => {
+  const { book, call, byRef } = setup();
+  const first = await book({ time: '12:30' }); // a first treatment, waiting for David
+  assert.equal(first.status, 201);
+  // The same person books another session before David approved the first: not a first treatment.
+  const second = await book({ time: '15:30', phone: '+972 50 123 4567' });
+  assert.equal(second.body.error, 'returning_client');
+  const single = await book({ time: '15:30', plan: 'single', phone: '00972-50-123-4567' });
+  assert.equal(single.status, 201);
+  // David cancels both: no booking left, not in his list, so the next one is a first treatment.
+  for (const ref of [first.body.booking.ref, single.body.booking.ref]) {
+    const id = (await byRef(ref)).id;
+    assert.equal((await call(`/api/admin/bookings/${id}/cancel`, { method: 'POST', body: {}, admin: true })).status, 200);
+  }
+  assert.equal((await book({ time: '17:00', plan: 'single' })).body.error, 'first_treatment');
+  assert.equal((await book({ time: '17:00' })).status, 201);
+});
+
+test('edge cases: the number however it is typed (+972, 00972, +972 0…); the check only where it decides anything', async () => {
+  const { env, call, book, approve } = setup();
+  await approve((await book()).body.booking.ref);
+  for (const phone of ['00972501234567', '+972 050 123 4567', '(050) 123-4567', '050 1234567']) {
+    assert.deepEqual((await call('/api/bookings/first-treatment', { method: 'POST', body: { phone } })).body, { known: true }, phone);
+    assert.equal((await book({ time: '14:00', phone })).body.error, 'returning_client', phone);
+  }
+  // Booking another way (WhatsApp, Grow, or straight in): no such check at all.
+  for (const mode of ['whatsapp', 'online']) {
+    env.BOOKING_MODE = mode;
+    assert.equal((await call('/api/bookings/first-treatment', { method: 'POST', body: { phone: '0501234567' } })).status, 404, mode);
+  }
 });

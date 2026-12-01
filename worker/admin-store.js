@@ -7,7 +7,9 @@ const iso = (date) => date.toISOString();
 /** A phone number as the client list keys it: digits only, Israeli numbers starting with 0. */
 export function phoneKey(phone) {
   let digits = String(phone ?? '').replace(/\D+/g, '');
-  if (digits.startsWith('972')) digits = `0${digits.slice(3)}`;
+  if (digits.startsWith('00')) digits = digits.slice(2); // (00972…, as dialled from abroad)
+  if (digits.startsWith('9720')) digits = digits.slice(3); // (+972 050…)
+  else if (digits.startsWith('972')) digits = `0${digits.slice(3)}`;
   return digits;
 }
 
@@ -140,6 +142,18 @@ export function openAdminStore(db, clock = () => new Date()) {
     },
     client: (id) => db.prepare('SELECT * FROM clients WHERE id = ?').bind(id).first(),
     clientByPhone: (phone) => db.prepare('SELECT id, name, card_left FROM clients WHERE phone = ?').bind(phoneKey(phone)).first(),
+    /**
+     * Not a first treatment: the number is in his client list, or it already has a booking coming
+     * up (waiting for his approval or confirmed), which was its first. Bookings keep the number as
+     * it was typed, so they're compared the same way here.
+     */
+    returning: async (phone, today) => {
+      const key = phoneKey(phone);
+      if (key.length < 7) return false;
+      if (await db.prepare('SELECT 1 AS yes FROM clients WHERE phone = ?').bind(key).first()) return true;
+      const { results } = await db.prepare("SELECT phone FROM bookings WHERE status IN ('pending', 'confirmed') AND date >= ?").bind(today).all();
+      return results.some((b) => phoneKey(b.phone) === key);
+    },
     /** Sessions added to (or, negative, taken from) a client's card; never below 0. → what's left. */
     addCardSessions: (id, delta) =>
       db

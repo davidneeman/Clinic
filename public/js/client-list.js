@@ -3,6 +3,8 @@
 // No page needed, so the tests read lists with it too (test/client-list.test.js).
 
 const EMAIL_IN = /[^\s@,;<>()"']+@[^\s@,;<>()"']+\.[^\s@,;<>()"']+/g;
+// The marks WhatsApp and phones put around numbers and names to keep their direction (invisible).
+const MARKS = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00ad]/g;
 // A phone number inside a line: digits with spaces, dashes, dots or brackets between them.
 const PHONE_IN = /(?:\+|00|\()?\d[\d\s().\-–]{5,}\d/g;
 export const IMPORT_CHUNK = 2000; // as the server takes at once (worker/index.js → IMPORT_MAX)
@@ -13,6 +15,8 @@ export function phoneDigits(phone) {
   if (d.startsWith('00')) d = d.slice(2);
   if (d.startsWith('9720')) d = d.slice(3);
   else if (d.startsWith('972')) d = `0${d.slice(3)}`;
+  // Excel keeps a phone number as a number and drops its 0: 501234567 → 0501234567.
+  if (/^[57]\d{8}$/.test(d) || /^[2-489]\d{7}$/.test(d)) d = `0${d}`;
   return d;
 }
 const phoneOk = (d) => d.length >= 7 && d.length <= 15;
@@ -41,7 +45,7 @@ function parseLines(text) {
   const clients = [];
   const skipped = [];
   for (const line of String(text).split(/\r?\n/)) {
-    const raw = line.trim();
+    const raw = line.replace(MARKS, '').replace(/\u00a0/g, ' ').trim();
     if (!raw) continue;
     const email = (raw.match(EMAIL_IN) || [])[0] || '';
     const rest = raw.replace(EMAIL_IN, ' ');
@@ -109,7 +113,7 @@ function parseVCards(text) {
     const key = head.split(';')[0].replace(/^.*\./, '').toUpperCase(); // (item1.TEL → TEL)
     let value = line.slice(colon + 1);
     if (/ENCODING=QUOTED-PRINTABLE|;QUOTED-PRINTABLE/i.test(head)) value = decodeQP(value);
-    value = unescapeV(value).trim();
+    value = unescapeV(value).replace(MARKS, '').trim();
     if (key === 'FN') card.fn = value;
     else if (key === 'N') {
       const [last = '', first = '', middle = ''] = value.split(';');

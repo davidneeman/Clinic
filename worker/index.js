@@ -424,10 +424,11 @@ export function createWorker({ config = siteConfig, clock = () => new Date(), fe
     // The booking page, as the client types their number (paying by Bit or PayBox, while there's a
     // deposit): a first treatment or not. Limited like the forms, so numbers can't be tried in bulk.
     if (route === 'POST /api/bookings/first-treatment') {
+      if (mode !== 'transfer') throw notFound(); // (only where it decides anything)
       if (await overLimit(env.FORMS_LIMIT, `${ip} first-treatment`)) throw tooMany();
       const phone = str(body.phone, 30);
       if (!PHONE_RE.test(phone)) throw invalid(['phone']);
-      return json({ known: Boolean(await openAdminStore(env.DB, clock).clientByPhone(phone)) });
+      return json({ known: await openAdminStore(env.DB, clock).returning(phone, now().date) });
     }
 
     if (route === 'POST /api/bookings') {
@@ -464,9 +465,10 @@ export function createWorker({ config = siteConfig, clock = () => new Date(), fe
       if (transfer && (!plan || (plan === 'deposit' && !depositOn))) bad.push('plan');
       if (bad.length) throw invalid(bad);
       // While he offers it, the deposit is for new clients only, and new clients pay it: a number
-      // not in his client list books a first treatment, a number in it books any other way.
+      // not in his client list books a first treatment, a number in it (or with a booking already
+      // coming up) books any other way.
       if (depositOn) {
-        const known = Boolean(await openAdminStore(env.DB, clock).clientByPhone(input.phone));
+        const known = await openAdminStore(env.DB, clock).returning(input.phone, now().date);
         if (!known && plan !== 'deposit') throw new HttpError(400, 'first_treatment', { fields: ['plan'] });
         if (known && plan === 'deposit') throw new HttpError(400, 'returning_client', { fields: ['plan'] });
       }
@@ -811,7 +813,8 @@ export function createWorker({ config = siteConfig, clock = () => new Date(), fe
           const name = str(c?.name, 80);
           const phone = phoneKey(str(c?.phone, 30));
           const email = str(c?.email, 120);
-          if (name.length < 2 || phone.length < 7 || phone.length > 15) invalidCount++;
+          const visible = name.replace(/[\s\u200b-\u200f]/g, ''); // (a name of direction marks alone is no name)
+          if ([...visible].length < 2 || phone.length < 7 || phone.length > 15) invalidCount++;
           else ok.push({ name, phone, email: email && EMAIL_RE.test(email) ? email : '' });
         }
         const added = await admins.importClients(ok);

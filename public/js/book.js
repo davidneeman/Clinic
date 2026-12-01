@@ -369,7 +369,8 @@ const first = { phone: '', known: null }; // known: true / false, or null while 
 const phoneKey = (phone) => {
   let d = String(phone || '').replace(/\D+/g, '');
   if (d.startsWith('00')) d = d.slice(2);
-  if (d.startsWith('972')) d = `0${d.slice(3)}`;
+  if (d.startsWith('9720')) d = d.slice(3);
+  else if (d.startsWith('972')) d = `0${d.slice(3)}`;
   return d;
 };
 
