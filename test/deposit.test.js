@@ -102,9 +102,11 @@ test('a number in his list books any other way: a first treatment is refused, sa
   const single = await book({ time: '14:00', plan: 'single' });
   assert.equal(single.status, 201);
   assert.equal(single.body.booking.price, 350);
+  // "I have a card" without a card: refused, saying why (a new card instead, or one session).
   const card = await book({ time: '15:30', plan: 'card' });
-  assert.equal(card.status, 201);
-  assert.equal(card.body.booking.price, 0);
+  assert.equal(card.status, 400);
+  assert.equal(card.body.error, 'no_card');
+  assert.equal((await book({ time: '15:30', plan: 'pack' })).status, 201);
   assert.equal((await byRef(single.body.booking.ref)).known_client, undefined, '(a mark only for a first treatment)');
   // A number still waiting for its first approval is still new.
   const other = await book({ time: '17:00', phone: '052-765-4321', plan: 'single' });
@@ -114,9 +116,9 @@ test('a number in his list books any other way: a first treatment is refused, sa
 test('the booking page asks as the number is typed: known or not, numbers only, limited like the forms', async () => {
   const { env, call, book, approve } = setup();
   const ask = (phone) => call('/api/bookings/first-treatment', { method: 'POST', body: { phone } });
-  assert.deepEqual((await ask('050-123-4567')).body, { known: false });
+  assert.deepEqual((await ask('050-123-4567')).body, { known: false, card: false });
   await approve((await book()).body.booking.ref);
-  assert.deepEqual((await ask('+972-50-1234567')).body, { known: true });
+  assert.deepEqual((await ask('+972-50-1234567')).body, { known: true, card: false });
   assert.equal((await ask('hello')).status, 400);
   assert.equal((await call('/api/bookings/first-treatment', { method: 'POST', body: {} })).status, 400);
   // As many tries as the booking form, then "later".
@@ -182,7 +184,7 @@ test('edge cases: the number however it is typed (+972, 00972, +972 0…); the c
   const { env, call, book, approve } = setup();
   await approve((await book()).body.booking.ref);
   for (const phone of ['00972501234567', '+972 050 123 4567', '(050) 123-4567', '050 1234567']) {
-    assert.deepEqual((await call('/api/bookings/first-treatment', { method: 'POST', body: { phone } })).body, { known: true }, phone);
+    assert.deepEqual((await call('/api/bookings/first-treatment', { method: 'POST', body: { phone } })).body, { known: true, card: false }, phone);
     assert.equal((await book({ time: '14:00', phone })).body.error, 'returning_client', phone);
   }
   // Booking another way (WhatsApp, Grow, or straight in): no such check at all.
@@ -190,4 +192,36 @@ test('edge cases: the number however it is typed (+972, 00972, +972 0…); the c
     env.BOOKING_MODE = mode;
     assert.equal((await call('/api/bookings/first-treatment', { method: 'POST', body: { phone: '0501234567' } })).status, 404, mode);
   }
+});
+
+test('"I have a card": only with sessions left; the booking page is told yes or no, never how many', async () => {
+  const { call, book, approve, byRef } = setup();
+  const ask = async (phone = '050-123-4567') => (await call('/api/bookings/first-treatment', { method: 'POST', body: { phone } })).body;
+  await approve((await book({ time: '12:30' })).body.booking.ref); // a client now, no card yet
+  assert.deepEqual(await ask(), { known: true, card: false });
+  assert.equal((await book({ time: '14:00', plan: 'card' })).body.error, 'no_card');
+  // A new card waiting for David: its other 3 sessions can already be booked from it.
+  const pack = await book({ time: '14:00', plan: 'pack' });
+  assert.equal(pack.status, 201);
+  assert.deepEqual(await ask(), { known: true, card: true });
+  const refs = [];
+  for (const [date, time] of [['2026-10-04', '15:30'], ['2026-10-04', '17:00'], ['2026-10-05', '08:00']]) {
+    const r = await book({ date, time, plan: 'card' });
+    assert.equal(r.status, 201, time);
+    refs.push(r.body.booking.ref);
+  }
+  // All 3 taken by bookings still waiting: none left for a fourth, approved or not.
+  assert.deepEqual(await ask(), { known: true, card: false });
+  assert.equal((await book({ date: '2026-10-05', time: '10:00', plan: 'card' })).body.error, 'no_card');
+  await approve(pack.body.booking.ref);
+  assert.equal((await book({ date: '2026-10-05', time: '10:00', plan: 'card' })).body.error, 'no_card', 'the same once the card is approved');
+  for (const ref of refs) await approve(ref);
+  assert.equal((await call('/api/admin/clients', { admin: true })).body.clients[0].card_left, 0);
+  // David cancels one from the card: the session goes back, and can be booked again.
+  const id = (await byRef(refs[0])).id;
+  assert.equal((await call(`/api/admin/bookings/${id}/cancel`, { method: 'POST', body: {}, admin: true })).body.cardLeft, 1);
+  assert.deepEqual(await ask('+972 50 123 4567'), { known: true, card: true });
+  assert.equal((await book({ time: '15:30', plan: 'card' })).status, 201, 'in the time that was freed');
+  // Someone else's number: no card.
+  assert.deepEqual(await ask('052-765-4321'), { known: false, card: false });
 });

@@ -119,7 +119,7 @@
                 </div>
                 <div class="field">
                   <label for="b-email"><span data-i18n="contact.formEmail"></span> <span class="optional" data-i18n="contact.optional"></span></label>
-                  <input id="b-email" name="email" type="email" autocomplete="email" maxlength="120" data-i18n-attr="placeholder:book.emailHint">
+                  <input id="b-email" name="email" type="email" autocomplete="email" maxlength="120">
                 </div>
               </div>
               <div class="field">
@@ -200,6 +200,11 @@
           <p class="pay-note" id="pay-note"></p>
         </div>
         <dl id="confirm-details"></dl>
+        <!-- The details to keep: shared to WhatsApp, notes… (or copied) - book.js → saveDetails -->
+        <div class="toolbar" id="save-details-box" hidden>
+          <button class="btn btn-outline btn-sm" type="button" id="save-details" data-i18n="book.saveDetails"></button>
+          <p class="panel-sub" data-i18n="book.saveDetailsHint"></p>
+        </div>
         <p class="pay-status" id="pay-status" role="status" hidden></p>
         <p class="panel-sub" id="confirm-email" data-i18n="book.successEmail" hidden></p>
         <ul class="prep">

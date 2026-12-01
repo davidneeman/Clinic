@@ -143,16 +143,29 @@ export function openAdminStore(db, clock = () => new Date()) {
     client: (id) => db.prepare('SELECT * FROM clients WHERE id = ?').bind(id).first(),
     clientByPhone: (phone) => db.prepare('SELECT id, name, card_left FROM clients WHERE phone = ?').bind(phoneKey(phone)).first(),
     /**
-     * Not a first treatment: the number is in his client list, or it already has a booking coming
-     * up (waiting for his approval or confirmed), which was its first. Bookings keep the number as
-     * it was typed, so they're compared the same way here.
+     * What the booking page needs to know about a number (paying by Bit or PayBox):
+     * - known: not a first treatment. The number is in his client list, or it already has a
+     *   booking coming up (waiting for his approval or confirmed), which was its first.
+     * - card: sessions left on its card for one more booking. Approving takes a session off a
+     *   card and a new card puts its other sessions on, so bookings still waiting count too: each
+     *   one from the card takes one, each new card waiting adds packExtra.
+     * Bookings keep the number as it was typed, so they're compared the same way here.
      */
-    returning: async (phone, today) => {
+    phoneStatus: async (phone, today, packExtra = 3) => {
       const key = phoneKey(phone);
-      if (key.length < 7) return false;
-      if (await db.prepare('SELECT 1 AS yes FROM clients WHERE phone = ?').bind(key).first()) return true;
-      const { results } = await db.prepare("SELECT phone FROM bookings WHERE status IN ('pending', 'confirmed') AND date >= ?").bind(today).all();
-      return results.some((b) => phoneKey(b.phone) === key);
+      if (key.length < 7) return { known: false, card: false };
+      const client = await db.prepare('SELECT card_left FROM clients WHERE phone = ?').bind(key).first();
+      const { results } = await db
+        .prepare("SELECT phone, status, plan FROM bookings WHERE status IN ('pending', 'confirmed') AND date >= ?")
+        .bind(today)
+        .all();
+      const mine = results.filter((b) => phoneKey(b.phone) === key);
+      const waiting = mine.filter((b) => b.status === 'pending');
+      const left =
+        (client?.card_left ?? 0) +
+        waiting.filter((b) => b.plan === 'pack').length * packExtra -
+        waiting.filter((b) => b.plan === 'card').length;
+      return { known: Boolean(client) || mine.length > 0, card: left > 0 };
     },
     /** Sessions added to (or, negative, taken from) a client's card; never below 0. → what's left. */
     addCardSessions: (id, delta) =>

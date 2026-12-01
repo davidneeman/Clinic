@@ -365,7 +365,8 @@ function renderPlans() {
 // other way. The page checks the number as it's typed; the server checks it again on saving.
 // ---------------------------------------------------------------------------
 
-const first = { phone: '', known: null }; // known: true / false, or null while it isn't known
+// known / card: true or false once the number is checked, null while it isn't.
+const first = { phone: '', known: null, card: null, cardChosen: '' };
 const phoneKey = (phone) => {
   let d = String(phone || '').replace(/\D+/g, '');
   if (d.startsWith('00')) d = d.slice(2);
@@ -374,30 +375,35 @@ const phoneKey = (phone) => {
   return d;
 };
 
-/** Only the choices this number can have: the deposit alone for a new number, the others for a known one. */
+/**
+ * Only the choices this number can have. A new number: the first treatment alone (while there's
+ * a deposit). A known one: no first treatment. "יש לי כרטיסייה" only with sessions left on a card,
+ * and then it's chosen for them (once: they can still pick another way).
+ */
 function applyFirstTreatment() {
   if (!viaTransfer()) return;
-  const on = depositOffered() && first.known !== null && first.phone === phoneKey($('b-phone').value);
-  const isNew = on && first.known === false;
-  const known = on && first.known === true;
+  const key = phoneKey($('b-phone').value);
+  const checked = first.known !== null && first.phone === key;
+  const dep = depositOffered();
+  const isNew = checked && dep && first.known === false;
+  const known = checked && dep && first.known === true;
+  const hasCard = checked && first.card === true;
+  const noCard = checked && first.card === false;
+  const off = { deposit: !dep || known, card: isNew || noCard, single: isNew, pack: isNew };
   for (const input of document.querySelectorAll('#plan-options input[name="plan"]')) {
-    const label = input.closest('.plan-option');
-    const deposit = input.value === 'deposit';
-    // (the deposit's own label is hidden by renderPlans when there's no deposit)
-    if (deposit) label.hidden = !depositOffered() || known;
-    else label.hidden = isNew;
-    input.disabled = deposit ? !depositOffered() || known : isNew;
+    input.closest('.plan-option').hidden = off[input.value];
+    input.disabled = off[input.value];
   }
   const radio = (v) => document.querySelector(`#plan-options input[value="${v}"]`);
   if (isNew) radio('deposit').checked = true;
-  else if (known && selectedPlan() === 'deposit') radio('single').checked = true;
+  else if (hasCard && first.cardChosen !== key) {
+    radio('card').checked = true;
+    first.cardChosen = key;
+  } else if (off[selectedPlan()]) radio(hasCard ? 'card' : 'single').checked = true;
   const note = $('plan-first-note');
-  note.hidden = !isNew && !known;
-  note.textContent = isNew
-    ? t('book.firstTreatmentNote', { amount: formatPrice(planAmount('deposit')), rest: formatPrice(sessionPrice() - planAmount('deposit')) })
-    : known
-      ? t('book.returningNote')
-      : '';
+  const noteKey = isNew ? 'book.firstTreatmentNote' : hasCard ? 'book.cardNote' : known ? 'book.returningNote' : '';
+  note.hidden = !noteKey;
+  note.textContent = noteKey ? t(noteKey, { amount: formatPrice(planAmount('deposit')) }) : '';
   renderSummary();
 }
 
@@ -405,7 +411,7 @@ let firstTimer = null;
 let firstAsked = '';
 async function checkFirstTreatment() {
   const phone = phoneKey($('b-phone').value);
-  if (!viaTransfer() || !depositOffered() || !PHONE_RE.test($('b-phone').value.trim()) || phone.length < 9) {
+  if (!viaTransfer() || !PHONE_RE.test($('b-phone').value.trim()) || phone.length < 9) {
     if (first.phone !== phone) applyFirstTreatment();
     return;
   }
@@ -413,10 +419,11 @@ async function checkFirstTreatment() {
   if (phone === firstAsked) return;
   firstAsked = phone;
   try {
-    const { known } = await api('/api/bookings/first-treatment', { method: 'POST', body: { phone: $('b-phone').value.trim() } });
+    const { known, card } = await api('/api/bookings/first-treatment', { method: 'POST', body: { phone: $('b-phone').value.trim() } });
     if (phoneKey($('b-phone').value) !== phone) return; // (changed meanwhile)
     first.phone = phone;
     first.known = Boolean(known);
+    first.card = Boolean(card);
   } catch {
     // Not known now (too many tries, offline): all the choices stay, and saving checks it.
   } finally {
@@ -518,12 +525,15 @@ async function submit(e) {
       state.time = null;
       goTo(2);
       setAlert('time-alert', 'error', t('book.slotTaken'));
-    } else if (err.data?.error === 'first_treatment' || err.data?.error === 'returning_client') {
+    } else if (['first_treatment', 'returning_client', 'no_card'].includes(err.data?.error)) {
       // The server knows the number (or doesn't): only the right choices now, and why.
+      const why = err.data.error;
       first.phone = phoneKey(data.phone);
-      first.known = err.data.error === 'returning_client';
+      first.known = why !== 'first_treatment'; // (a new number is told that before anything else)
+      first.card = why === 'returning_client' ? first.card : false;
+      first.cardChosen = first.phone;
       applyFirstTreatment();
-      setAlert('details-alert', 'info', t(first.known ? 'book.returningChanged' : 'book.firstTreatmentChanged'));
+      setAlert('details-alert', 'info', t({ first_treatment: 'book.firstTreatmentChanged', returning_client: 'book.returningChanged', no_card: 'book.noCardChanged' }[why]));
       $('plan-options').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     } else if (err.status === 400) {
       showFieldErrors(form, (err.data.fields || []).filter((f) => f !== 'plan'), messages);
@@ -646,7 +656,44 @@ function renderConfirmation() {
     payTo && ['book.amount', booking.plan === 'card' ? t('book.fromCard') : formatPrice(booking.price)],
   ].filter(Boolean);
   $('confirm-details').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', {}, t(k)), el('dd', {}, v)]));
+  // No email goes out yet: the details to keep, in one tap (the client's own WhatsApp, notes…).
+  $('save-details-box').hidden = !payTo;
 }
+
+/** The booking's details as a short text: what, when, how much, and where to pay. */
+function detailsText() {
+  const { booking, payTo } = confirmed;
+  const lines = [
+    t('book.detailsText', { business: pick(state.config.business.name) }),
+    `${t('book.ref')}: ${booking.ref}`,
+    `${t('book.service')}: ${pick(state.service.name)}`,
+    `${t('book.date')}: ${fmtDate(booking.date)}`,
+    `${t('book.time')}: ${booking.time}`,
+    payTo && `${t('book.amount')}: ${booking.plan === 'card' ? t('book.fromCard') : booking.plan === 'deposit' ? planPrice('deposit') : formatPrice(booking.price)}`,
+    payTo && booking.plan !== 'card' && `${t('book.payTo')}: ${payTo.phone}`,
+  ];
+  return lines.filter(Boolean).join('\n');
+}
+
+$('save-details').addEventListener('click', async () => {
+  if (!confirmed) return;
+  const text = detailsText();
+  // A phone's own share sheet (WhatsApp, a message to themselves, notes); otherwise copied.
+  if (navigator.share) {
+    try {
+      await navigator.share({ text });
+      return;
+    } catch (err) {
+      if (err?.name === 'AbortError') return; // (they closed the share sheet)
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(t('book.detailsCopied'));
+  } catch {
+    toast(text);
+  }
+});
 
 function showConfirmation(booking, emailed, whatsappHref = null, payTo = null) {
   confirmed = { booking, whatsappHref, payTo, status: payTo ? 'pending' : null };

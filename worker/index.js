@@ -421,14 +421,17 @@ export function createWorker({ config = siteConfig, clock = () => new Date(), fe
       return json({ days: await store.availability({ from, to, duration: service.duration, now: n, schedule, busy }) });
     }
 
-    // The booking page, as the client types their number (paying by Bit or PayBox, while there's a
-    // deposit): a first treatment or not. Limited like the forms, so numbers can't be tried in bulk.
+    // The booking page, as the client types their number (paying by Bit or PayBox): a first
+    // treatment or not, and sessions left on a card or not (yes or no, never how many or whose).
+    // Limited like the forms, so numbers can't be tried in bulk.
     if (route === 'POST /api/bookings/first-treatment') {
       if (mode !== 'transfer') throw notFound(); // (only where it decides anything)
       if (await overLimit(env.FORMS_LIMIT, `${ip} first-treatment`)) throw tooMany();
       const phone = str(body.phone, 30);
       if (!PHONE_RE.test(phone)) throw invalid(['phone']);
-      return json({ known: await openAdminStore(env.DB, clock).returning(phone, now().date) });
+      const site = await siteFor(env);
+      const packExtra = Math.max(0, (site.prices.pack.sessions ?? 4) - 1);
+      return json(await openAdminStore(env.DB, clock).phoneStatus(phone, now().date, packExtra));
     }
 
     if (route === 'POST /api/bookings') {
@@ -467,10 +470,13 @@ export function createWorker({ config = siteConfig, clock = () => new Date(), fe
       // While he offers it, the deposit is for new clients only, and new clients pay it: a number
       // not in his client list books a first treatment, a number in it (or with a booking already
       // coming up) books any other way.
-      if (depositOn) {
-        const known = await openAdminStore(env.DB, clock).returning(input.phone, now().date);
-        if (!known && plan !== 'deposit') throw new HttpError(400, 'first_treatment', { fields: ['plan'] });
-        if (known && plan === 'deposit') throw new HttpError(400, 'returning_client', { fields: ['plan'] });
+      if (depositOn || plan === 'card') {
+        const packExtra = Math.max(0, (site.prices.pack.sessions ?? 4) - 1);
+        const { known, card } = await openAdminStore(env.DB, clock).phoneStatus(input.phone, now().date, packExtra);
+        if (depositOn && !known && plan !== 'deposit') throw new HttpError(400, 'first_treatment', { fields: ['plan'] });
+        if (depositOn && known && plan === 'deposit') throw new HttpError(400, 'returning_client', { fields: ['plan'] });
+        // A session from a card only with sessions left on one: otherwise one session or a new card.
+        if (plan === 'card' && !card) throw new HttpError(400, 'no_card', { fields: ['plan'] });
       }
       // Bit or PayBox: one session, the card of sessions (this one included), the deposit for a
       // first treatment, or nothing now for a session from a card the client already has.

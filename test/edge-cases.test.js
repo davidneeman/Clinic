@@ -186,24 +186,33 @@ test('opening hours entered twice over the same hours don’t offer a time twice
   assert.equal(monday.at(-1), '13:30');
 });
 
-test('cards: a session from an empty card shows 0 left and never goes below it; a new card adds its sessions', async () => {
+test('cards: an empty card can’t be booked from; approving never goes below 0; a new card adds its sessions', async () => {
   const { admin, book } = await setup('2026-11-09T06:00:00Z');
-  assert.equal((await admin('/api/admin/clients', 'POST', { name: 'נועה כהן', phone: '050-1234567', cardLeft: 0 })).status, 201);
+  const added = await admin('/api/admin/clients', 'POST', { name: 'נועה כהן', phone: '050-1234567', cardLeft: 0 });
+  assert.equal(added.status, 201);
   const waiting = async (ref) => (await admin('/api/admin/bookings')).body.bookings.find((b) => b.ref === ref);
+  const empty = await book('2026-11-11', '13:00', { plan: 'card' });
+  assert.equal(empty.status, 400);
+  assert.equal(empty.body.error, 'no_card');
+  // David notes one session left on her card: now she can.
+  const id = added.body.client.id;
+  assert.equal((await admin(`/api/admin/clients/${id}`, 'PUT', { name: 'נועה כהן', phone: '050-1234567', cardLeft: 1 })).status, 200);
   const fromCard = await book('2026-11-11', '13:00', { plan: 'card' });
   assert.equal(fromCard.status, 201);
   assert.equal(fromCard.body.booking.price, 0);
+  // He changes it to 0 meanwhile, then approves: 0, not -1.
+  assert.equal((await admin(`/api/admin/clients/${id}`, 'PUT', { name: 'נועה כהן', phone: '050-1234567', cardLeft: 0 })).status, 200);
   const row = await waiting(fromCard.body.booking.ref);
   assert.equal(row.card_left, 0); // David sees the card is empty before approving
   const approved = await admin(`/api/admin/bookings/${row.id}/approve`, 'POST', {});
   assert.equal(approved.status, 200);
-  assert.equal(approved.body.cardLeft, 0); // not -1
+  assert.equal(approved.body.cardLeft, 0);
   const pack = await book('2026-11-12', '10:00', { plan: 'pack' });
   assert.equal(pack.body.booking.price, 1200);
   const packRow = await waiting(pack.body.booking.ref);
   assert.equal((await admin(`/api/admin/bookings/${packRow.id}/approve`, 'POST', {})).body.cardLeft, 3); // this one and 3 more
   const stranger = await book('2026-11-12', '12:00', { plan: 'card', phone: '054-9999999', name: 'אדם אחר' });
-  assert.equal((await waiting(stranger.body.booking.ref)).card_left, null); // "no card found" in the panel
+  assert.equal(stranger.body.error, 'no_card');
 });
 
 test('approving or cancelling twice, or in the wrong order, is refused; a cancelled time is free again', async () => {
